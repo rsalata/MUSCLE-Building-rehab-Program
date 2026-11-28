@@ -105,30 +105,72 @@
     return Number.isFinite(count) ? Math.min(Math.max(count, 1), 12) : 1;
   }
 
+  function prescription(id, ex, levelName = currentLevelName(id)) {
+    const level = progressionLevels(id).find(step => step.name === levelName);
+    const sets = Math.min(20, Math.max(1, Math.trunc(Number(level?.goalSets) || prescribedSetCount(ex))));
+    const reps = String(level?.targetReps || level?.goalValue || ex.reps || '');
+    return {sets, reps};
+  }
+
+  function newSet(reps) {
+    return {reps, weight:'', notes:'', done:false, suggested:true};
+  }
+
+  function hasLoggedSet(set) {
+    return Boolean(set.done || set.weight || set.notes || (set.reps && !set.suggested));
+  }
+
+  function hasLoggedEntry(entry) {
+    return Boolean(entry?.notes || entry?.sets?.some(hasLoggedSet));
+  }
+
   function getExerciseEntry(id, ex) {
-    const record = userData[id];
-    const saved = record?.entries?.[selectedDate];
-    if (saved) return saved;
-    return {sets: Array.from({length:prescribedSetCount(ex)}, () => ({reps:'',weight:'',notes:'',done:false})), notes:''};
+    const saved = userData[id]?.entries?.[selectedDate];
+    const target = prescription(id, ex);
+    if (saved) {
+      if (!saved.level) saved.level = currentLevelName(id);
+      if (saved.level === currentLevelName(id) || hasLoggedEntry(saved)) {
+        const savedTarget = prescription(id, ex, saved.level);
+        saved.sets.forEach(set => {
+          if (!set.done && !set.reps && set.suggested === undefined) {
+            set.reps = savedTarget.reps;
+            set.suggested = true;
+          }
+        });
+        return saved;
+      }
+    }
+    return {sets: Array.from({length:target.sets}, () => newSet(target.reps)), notes:'', level:currentLevelName(id), target};
+  }
+
+  function refreshPrescription(id, ex) {
+    const entry = userData[id]?.entries?.[selectedDate];
+    if (entry && !hasLoggedEntry(entry)) {
+      delete userData[id].entries[selectedDate];
+    }
+    saveData(STORAGE_KEY,userData);
+    renderWorkout();
+    const card = [...workoutDisplay.querySelectorAll('.exercise-card')].find(card => card.querySelector('[data-id]')?.dataset.id === id);
+    if (card) card.querySelector('.progression-settings').open = true;
   }
 
   function editExerciseEntry(id, ex) {
     userData[id] ||= {};
     userData[id].entries ||= {};
-    if (!userData[id].entries[selectedDate]) userData[id].entries[selectedDate] = {...getExerciseEntry(id, ex),level:currentLevelName(id)};
+    userData[id].entries[selectedDate] = getExerciseEntry(id, ex);
     return userData[id].entries[selectedDate];
   }
 
   function previousEntryData(id) {
     const entries = userData[id]?.entries || {};
-    const date = Object.keys(entries).filter(day => day < selectedDate && entries[day]?.sets?.some(set => set.done || set.reps || set.weight)).sort().pop();
+    const date = Object.keys(entries).filter(day => day < selectedDate && entries[day]?.sets?.some(hasLoggedSet)).sort().pop();
     return date ? {date,entry:entries[date]} : null;
   }
 
   function previousEntry(id) {
     const previous = previousEntryData(id);
     if (!previous) return '';
-    const logged = previous.entry.sets.filter(set => set.done || set.reps || set.weight);
+    const logged = previous.entry.sets.filter(hasLoggedSet);
     return `Previous (${previous.date}): ${logged.map(set => [set.reps || '—', set.weight ? set.weight+' lb' : 'bodyweight'].join(' @ ')).join(' · ')}`;
   }
 
@@ -157,12 +199,11 @@
   }
 
   function progressionStatus(id, ex) {
-    const levels = progressionLevels(id);
     const current = currentLevelName(id);
-    const level = levels.find(step => step.name === current) || levels[0];
-    const targetValue = Number(level.goalValue);
-    if (!level.goalValue || !Number.isFinite(targetValue) || targetValue <= 0) return 'Set a reps/time goal to track progress.';
-    const targetSets = Math.max(1,Number(level.goalSets) || prescribedSetCount(ex));
+    const target = prescription(id,ex);
+    const targetValue = Number((target.reps.match(/^\s*(\d+(?:\.\d+)?)/) || [])[1]);
+    if (!Number.isFinite(targetValue) || targetValue <= 0) return 'Target: ' + (target.reps || 'as prescribed');
+    const targetSets = target.sets;
     const entries = userData[id]?.entries || {};
     const today = entries[selectedDate];
     let date = selectedDate, entry = today;
@@ -182,11 +223,11 @@
     return `<details class="progression-settings"><summary>Progression · ${escapeHtml(current)}${levels[index+1] ? ` → ${escapeHtml(levels[index+1].name)}` : ''}<small class="level-progress">${escapeHtml(progressionStatus(id,ex))}</small></summary>
       <div class="level-list">${levels.map((level,i) => `<div class="level-row ${i===index?'current':''}"><strong>${i===index?'Current':i<index?'Previous':'Next'} · ${i+1}</strong>${levels.length>1 ? `<button type="button" class="timer-btn level-remove" data-id="${escapeHtml(id)}" data-level-action="remove" data-level-index="${i}" aria-label="Remove ${escapeHtml(level.name)} level">Remove</button>` : ''}
         <label>Level name<input type="text" aria-label="${escapeHtml(ex.name)} level ${i+1} name" value="${escapeHtml(level.name)}" data-id="${escapeHtml(id)}" data-level-index="${i}" data-level-field="name"></label>
-        <label>Goal sets<input type="number" min="1" max="20" aria-label="${escapeHtml(ex.name)} level ${i+1} goal sets" placeholder="${prescribedSetCount(ex)}" value="${escapeHtml(level.goalSets || '')}" data-id="${escapeHtml(id)}" data-level-index="${i}" data-level-field="goalSets"></label>
-        <label>Minimum reps/time number per set<input type="number" min="0" step="any" aria-label="${escapeHtml(ex.name)} level ${i+1} goal reps or time" placeholder="Optional" value="${escapeHtml(level.goalValue || '')}" data-id="${escapeHtml(id)}" data-level-index="${i}" data-level-field="goalValue"></label>
+        <label>Prescribed sets<input type="number" min="1" max="20" aria-label="${escapeHtml(ex.name)} level ${i+1} goal sets" placeholder="${prescribedSetCount(ex)}" value="${prescription(id,ex,level.name).sets}" data-id="${escapeHtml(id)}" data-level-index="${i}" data-level-field="goalSets"></label>
+        <label>Prescribed reps / time<input type="text" aria-label="${escapeHtml(ex.name)} level ${i+1} goal reps or time" placeholder="As prescribed" value="${escapeHtml(prescription(id,ex,level.name).reps)}" data-id="${escapeHtml(id)}" data-level-index="${i}" data-level-field="goalValue"></label>
         <label class="level-video">Video link<input type="url" aria-label="${escapeHtml(ex.name)} level ${i+1} video URL" placeholder="Optional" value="${escapeHtml(userData[id]?.videos?.[level.name] || (i===0 ? userData[id]?.videos?.__default__ || '' : ''))}" data-id="${escapeHtml(id)}" data-level-index="${i}" data-level-field="video"></label>
       </div>`).join('')}</div><div class="level-actions"><button type="button" class="timer-btn" data-id="${escapeHtml(id)}" data-level-action="add">+ Add next level</button>${index>0 ? `<button type="button" class="timer-btn" data-id="${escapeHtml(id)}" data-level-action="back">Move back to ${escapeHtml(levels[index-1].name)}</button>` : ''}${levels[index+1] ? `<button type="button" class="timer-btn" data-id="${escapeHtml(id)}" data-level-action="advance">Move up to ${escapeHtml(levels[index+1].name)}</button>` : ''}</div>
-      <p class="note">Goals show progress from checked sets. Moving up is always your choice.</p>
+      <p class="note">Each level starts with the program's prescribed sets and reps. Change the level to update future sets. Saved results keep their original level.</p>
     </details>`;
   }
 
@@ -271,7 +312,7 @@
       exercises.forEach((ex, index) => {
         const id = getExerciseId(program, workout, dayKey, section, index);
         const rows = userData[id]?.entries?.[date]?.sets;
-        total += rows?.length || prescribedSetCount(ex);
+        total += rows?.length || prescription(id,ex).sets;
         done += rows?.filter(row => row.done).length || 0;
       });
     });
@@ -619,6 +660,7 @@
         const old = step.name;
         step.name = value;
         if (userData[id].progression === old) userData[id].progression = value;
+        Object.values(userData[id].entries || {}).forEach(entry => { if (entry.level === old) entry.level = value; });
         if (userData[id].videos?.[old]) {
           userData[id].videos[value] = userData[id].videos[old];
           delete userData[id].videos[old];
@@ -632,24 +674,29 @@
         if (value) userData[id].videos[step.name] = value;
         else delete userData[id].videos[step.name];
       } else if (levelField === 'goalSets') {
-        step.goalSets = value ? String(Math.max(1,Math.min(20,Number(value) || 1))) : '';
+        step.goalSets = value ? String(Math.max(1,Math.min(20,Math.trunc(Number(value)) || 1))) : '';
       } else if (levelField === 'goalValue') {
-        step.goalValue = value && Number(value) > 0 ? String(Number(value)) : '';
+        step.targetReps = value;
+        delete step.goalValue;
       }
       saveData(STORAGE_KEY,userData);
       const card = input.closest('.exercise-card');
       const ex = WORKOUT_PROGRAMS[currentProgram].days[currentDay][card.dataset.section][Number(card.dataset.exerciseIndex)];
-      refreshProgressionCard(card,id,ex);
+      if (levelField === 'goalSets' || levelField === 'goalValue') refreshPrescription(id,ex);
+      else refreshProgressionCard(card,id,ex);
     };
     workoutDisplay.onclick = e => {
       const button = e.target.closest('[data-level-action]');
       if (!button) return;
       const {id,levelAction} = button.dataset;
       const levels = ensureProgressionLevels(id);
+      const card = button.closest('.exercise-card');
+      const ex = WORKOUT_PROGRAMS[currentProgram].days[currentDay][card.dataset.section][Number(card.dataset.exerciseIndex)];
       if (levelAction === 'add') {
         let number = levels.length+1;
         while (levels.some(level => level.name.toLowerCase() === `level ${number}`)) number++;
-        levels.push({name:`Level ${number}`,goalSets:'',goalValue:''});
+        const target = prescription(id,ex);
+        levels.push({name:`Level ${number}`,goalSets:String(target.sets),targetReps:target.reps});
       } else if (levelAction === 'advance') {
         const index = levels.findIndex(level => level.name === userData[id].progression);
         if (levels[index+1]) userData[id].progression = levels[index+1].name;
@@ -665,9 +712,8 @@
         if (userData[id].videos) delete userData[id].videos[removed.name];
       }
       saveData(STORAGE_KEY,userData);
-      const card = button.closest('.exercise-card');
-      const ex = WORKOUT_PROGRAMS[currentProgram].days[currentDay][card.dataset.section][Number(card.dataset.exerciseIndex)];
-      refreshProgressionCard(card,id,ex);
+      if (['advance','back','remove'].includes(levelAction)) refreshPrescription(id,ex);
+      else refreshProgressionCard(card,id,ex);
     };
     workoutDisplay.querySelectorAll('[data-field="video"]').forEach(attachVideoListener);
     workoutDisplay.querySelectorAll('[data-id][data-field]:not([data-field="video"])').forEach(input => {
@@ -676,8 +722,12 @@
         const ex = WORKOUT_PROGRAMS[currentProgram].days[currentDay][e.target.closest('.exercise-card').dataset.section][Number(e.target.closest('.exercise-card').dataset.exerciseIndex)];
         const entry = editExerciseEntry(id, ex);
         entry.level ||= currentLevelName(id);
+        entry.target ||= prescription(id,ex,entry.level);
         const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-        if (index !== undefined) entry.sets[Number(index)][field] = value;
+        if (index !== undefined) {
+          entry.sets[Number(index)][field] = value;
+          if (field === 'reps') entry.sets[Number(index)].suggested = false;
+        }
         else entry[field] = value;
         saveData(STORAGE_KEY, userData);
         if (field === 'done') {
@@ -692,9 +742,12 @@
           if (status) status.textContent = progressionStatus(id,ex);
         } else if (field === 'notes' && index === undefined) {
           e.target.closest('details').querySelector('summary').textContent = 'Exercise notes'+(value ? ' · saved' : '');
-        } else if (field === 'notes') {
-          e.target.closest('.set-note').querySelector('summary').textContent = value ? 'Note saved' : 'Add note';
         }
+        if (field === 'reps') {
+          const status = e.target.closest('.exercise-card').querySelector('.level-progress');
+          if (status) status.textContent = progressionStatus(id,ex);
+        }
+        if (hasLoggedEntry(entry)) e.target.closest('.exercise-card').querySelector('.copy-last')?.remove();
       });
     });
     workoutDisplay.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => {
@@ -704,11 +757,14 @@
       const entry = editExerciseEntry(id, ex);
       if (action === 'copy') {
         const previous = previousEntryData(id);
-        if (!previous || entry.notes || entry.sets.some(set => set.done || set.reps || set.weight || set.notes)) return;
-        entry.sets = previous.entry.sets.filter(set => set.done || set.reps || set.weight).map(set => ({reps:set.reps || '',weight:set.weight || '',notes:'',done:false}));
+        if (!previous || (previous.entry.level && previous.entry.level !== currentLevelName(id)) || hasLoggedEntry(entry)) return;
+        const target = prescription(id,ex);
+        const prior = previous.entry.sets.filter(hasLoggedSet);
+        entry.sets = Array.from({length:Math.max(target.sets,prior.length)}, (_,i) =>
+          prior[i] ? {...newSet(prior[i].reps || target.reps), weight:prior[i].weight || ''} : newSet(target.reps));
         entry.level = currentLevelName(id);
       }
-      if (action === 'add') entry.sets.push({reps:'',weight:'',notes:'',done:false});
+      if (action === 'add') entry.sets.push(newSet(prescription(id,ex,entry.level).reps));
       if (action === 'remove' && entry.sets.length > 1) entry.sets.splice(Number(index),1);
       saveData(STORAGE_KEY,userData);
       renderWorkout();
@@ -864,14 +920,15 @@
           const saved = getExerciseEntry(id, ex);
           const previous = previousEntry(id);
           const previousData = previousEntryData(id);
-          const canCopy = previousData && !saved.notes && saved.sets.every(set => !set.done && !set.reps && !set.weight && !set.notes);
+          const canCopy = previousData && (!previousData.entry.level || previousData.entry.level === currentLevelName(id)) && !hasLoggedEntry(saved);
+          const target = saved.target || prescription(id,ex,saved.level);
           const field = (key,placeholder,value,index) => key === 'notes'
             ? `<textarea rows="2" aria-label="${escapeHtml(ex.name)} set ${index+1} note" placeholder="${escapeHtml(placeholder)}" data-id="${escapeHtml(id)}" data-index="${index}" data-field="${key}">${escapeHtml(value || '')}</textarea>`
             : `<input type="text" inputmode="${key === 'weight' ? 'decimal' : 'text'}" aria-label="${escapeHtml(ex.name)} set ${index+1} ${key}" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(value || '')}" data-id="${escapeHtml(id)}" data-index="${index}" data-field="${key}">`;
           html += `
             <div class="exercise-card ${saved.sets.length && saved.sets.every(set => set.done) ? 'completed' : ''}" data-section="${escapeHtml(sectionKey)}" data-exercise-index="${idx}">
               <div class="exercise-top">
-                <div><strong>${escapeHtml(ex.name || '')}</strong><div class="exercise-target">Target: ${prescribedSetCount(ex)} set${prescribedSetCount(ex)===1?'':'s'} · ${escapeHtml(ex.reps || 'as prescribed')}</div>${ex.notes ? `<div class="note">${escapeHtml(ex.notes)}</div>` : ''}</div>
+                <div><strong>${escapeHtml(ex.name || '')}</strong><div class="exercise-target">Target: ${target.sets} set${target.sets===1?'':'s'} · ${escapeHtml(target.reps || 'as prescribed')}${saved.level !== currentLevelName(id) ? ' · Logged at '+escapeHtml(saved.level) : ''}</div>${ex.notes ? `<div class="note">${escapeHtml(ex.notes)}</div>` : ''}</div>
               </div>
               ${renderProgression(id,ex)}
               ${renderExerciseVideo(id,ex)}
@@ -879,10 +936,10 @@
               ${canCopy ? `<button type="button" class="timer-btn copy-last" data-id="${escapeHtml(id)}" data-action="copy">Copy last results · ${escapeHtml(previousData.date)}</button>` : ''}
               <div class="set-list">${saved.sets.map((set,i) => `<div class="set-row ${set.done?'checked':''}">
                 <label class="set-check">${i+1}<input type="checkbox" aria-label="${escapeHtml(ex.name)} set ${i+1} complete" data-id="${escapeHtml(id)}" data-index="${i}" data-field="done" ${set.done?'checked':''}></label>
-                <label>Reps / time${field('reps',ex.reps || '—',set.reps,i)}</label>
+                <label>Reps / time${field('reps',target.reps || '—',set.reps,i)}</label>
                 <label>Weight (lb)${field('weight','—',set.weight,i)}</label>
                 <button type="button" class="timer-btn remove-set" aria-label="Remove set ${i+1} from ${escapeHtml(ex.name)}" title="Remove set" data-id="${escapeHtml(id)}" data-action="remove" data-index="${i}" ${saved.sets.length===1?'disabled':''}>×</button>
-                <details class="set-note" ${set.notes?'open':''}><summary>${set.notes?'Note saved':'Add note'}</summary><label>Set note${field('notes','Optional',set.notes,i)}</label></details>
+                <label class="set-note">Notes${field('notes','Optional',set.notes,i)}</label>
               </div>`).join('')}</div>
               <button type="button" class="timer-btn" data-id="${escapeHtml(id)}" data-action="add">+ Add set</button>
               <details class="exercise-notes" ${saved.notes ? 'open' : ''}><summary>Exercise notes${saved.notes ? ' · saved' : ''}</summary><textarea rows="2" aria-label="${escapeHtml(ex.name)} exercise notes" placeholder="Form, symptoms, or adjustments" data-id="${escapeHtml(id)}" data-field="notes">${escapeHtml(saved.notes || '')}</textarea></details>
