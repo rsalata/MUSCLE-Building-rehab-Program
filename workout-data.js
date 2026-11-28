@@ -3662,5 +3662,80 @@ const WORKOUT_PROGRAMS = {
         "Track weights, reps, and notes each session."
       ]
     }
+  },
+  "atg_shoulders": {
+    "name": "ATG Shoulders (public routine)",
+    "type": "standard",
+    "workouts": {
+      "main": {
+        "label": "Main",
+        "description": "Shoulder exercises adapted from public ATG material."
+      }
+    },
+    "days": {
+      "main_shoulder_strength": {
+        "name": "Shoulder strength and control",
+        "exercises": [
+          {
+            "name": "Powell Raise",
+            "sets": "1",
+            "reps": "6–8 per side",
+            "notes": "Controlled lowering, up to 4 seconds in comfortable range.",
+            "sourceUrl": "https://app.atgonlinecoaching.com/articles/article-4-shoulder-health-tests-and-skills-for-life",
+            "progressions": [
+              {
+                "name": "Unloaded or light resistance",
+                "goalSets": "1",
+                "targetReps": "6–8 per side",
+                "video": "https://www.youtube.com/watch?v=koXiM8TXj1g"
+              },
+              {
+                "name": "Controlled full range",
+                "goalSets": "1",
+                "targetReps": "6–8 per side",
+                "video": "https://www.youtube.com/watch?v=koXiM8TXj1g"
+              }
+            ]
+          },
+          {
+            "name": "External Rotation",
+            "sets": "1",
+            "reps": "6–8 per side",
+            "notes": "Controlled lowering, up to 4 seconds in comfortable range.",
+            "sourceUrl": "https://app.atgonlinecoaching.com/articles/article-4-shoulder-health-tests-and-skills-for-life",
+            "progressions": [
+              {
+                "name": "Unloaded or light resistance",
+                "goalSets": "1",
+                "targetReps": "6–8 per side",
+                "video": "https://www.youtube.com/watch?v=koXiM8TXj1g"
+              },
+              {
+                "name": "Controlled full range",
+                "goalSets": "1",
+                "targetReps": "6–8 per side",
+                "video": "https://www.youtube.com/watch?v=koXiM8TXj1g"
+              }
+            ]
+          },
+          {
+            "name": "Dumbbell Row",
+            "sets": "1",
+            "reps": "8 per side",
+            "notes": "Optional light resistance; comfortable range.",
+            "sourceUrl": "https://app.atgonlinecoaching.com/articles/article-4-shoulder-health-tests-and-skills-for-life"
+          },
+          {
+            "name": "Seated Dumbbell Shoulder Press",
+            "sets": "1",
+            "reps": "8",
+            "notes": "Optional if comfortable; use a comfortable range.",
+            "sourceUrl": "https://app.atgonlinecoaching.com/articles/article-4-shoulder-health-tests-and-skills-for-life"
+          }
+        ]
+      }
+    },
+    "sourceUrl": "https://app.atgonlinecoaching.com/articles/article-4-shoulder-health-tests-and-skills-for-life",
+    "sourceNote": "Adapted from public ATG guidance. One set per exercise is an editable starter setting."
   }
 };

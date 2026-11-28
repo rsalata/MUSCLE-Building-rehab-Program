@@ -100,6 +100,20 @@
     return `${program}_${workout}_${dayKey}_${section}_${index}`;
   }
 
+  const exerciseDefaults = new Map();
+  Object.entries(WORKOUT_PROGRAMS).forEach(([program, data]) => {
+    Object.keys(data.workouts).forEach(workout => {
+      Object.entries(data.days).forEach(([day, sections]) => {
+        Object.entries(sections).forEach(([section, exercises]) => {
+          if (!Array.isArray(exercises)) return;
+          exercises.forEach((ex,index) => {
+            if (ex.progressions?.length) exerciseDefaults.set(getExerciseId(program,workout,day,section,index),ex);
+          });
+        });
+      });
+    });
+  });
+
   function prescribedSetCount(ex) {
     const count = parseInt(ex.sets, 10);
     return Number.isFinite(count) ? Math.min(Math.max(count, 1), 12) : 1;
@@ -177,7 +191,7 @@
   function progressionLevels(id) {
     const record = userData[id] || {};
     return Array.isArray(record.progressionLevels) && record.progressionLevels.length
-      ? record.progressionLevels : [{name:record.progression || 'Level 1',goalSets:'',goalValue:''}];
+      ? record.progressionLevels : exerciseDefaults.get(id)?.progressions || [{name:record.progression || 'Level 1',goalSets:'',goalValue:''}];
   }
 
   function currentLevelName(id) {
@@ -225,7 +239,7 @@
         <label>Level name<input type="text" aria-label="${escapeHtml(ex.name)} level ${i+1} name" value="${escapeHtml(level.name)}" data-id="${escapeHtml(id)}" data-level-index="${i}" data-level-field="name"></label>
         <label>Prescribed sets<input type="number" min="1" max="20" aria-label="${escapeHtml(ex.name)} level ${i+1} goal sets" placeholder="${prescribedSetCount(ex)}" value="${prescription(id,ex,level.name).sets}" data-id="${escapeHtml(id)}" data-level-index="${i}" data-level-field="goalSets"></label>
         <label>Prescribed reps / time<input type="text" aria-label="${escapeHtml(ex.name)} level ${i+1} goal reps or time" placeholder="As prescribed" value="${escapeHtml(prescription(id,ex,level.name).reps)}" data-id="${escapeHtml(id)}" data-level-index="${i}" data-level-field="goalValue"></label>
-        <label class="level-video">Video link<input type="url" aria-label="${escapeHtml(ex.name)} level ${i+1} video URL" placeholder="Optional" value="${escapeHtml(userData[id]?.videos?.[level.name] || (i===0 ? userData[id]?.videos?.__default__ || '' : ''))}" data-id="${escapeHtml(id)}" data-level-index="${i}" data-level-field="video"></label>
+        <label class="level-video">Video link<input type="url" aria-label="${escapeHtml(ex.name)} level ${i+1} video URL" placeholder="Optional" value="${escapeHtml(userData[id]?.videos?.[level.name] ?? ((i===0 ? userData[id]?.videos?.__default__ : '') || level.video || ''))}" data-id="${escapeHtml(id)}" data-level-index="${i}" data-level-field="video"></label>
       </div>`).join('')}</div><div class="level-actions"><button type="button" class="timer-btn" data-id="${escapeHtml(id)}" data-level-action="add">+ Add next level</button>${index>0 ? `<button type="button" class="timer-btn" data-id="${escapeHtml(id)}" data-level-action="back">Move back to ${escapeHtml(levels[index-1].name)}</button>` : ''}${levels[index+1] ? `<button type="button" class="timer-btn" data-id="${escapeHtml(id)}" data-level-action="advance">Move up to ${escapeHtml(levels[index+1].name)}</button>` : ''}</div>
       <p class="note">Each level starts with the program's prescribed sets and reps. Change the level to update future sets. Saved results keep their original level.</p>
     </details>`;
@@ -247,7 +261,7 @@
   function videoForExercise(id) {
     const record = userData[id] || {};
     const level = currentLevelName(id);
-    const saved = record.videos?.[level] || (!record.progression ? record.videos?.__default__ : '') || '';
+    const saved = record.videos?.[level] ?? ((!record.progression && record.videos?.__default__) || progressionLevels(id).find(step => step.name === level)?.video || '');
     try {
       return /^https?:$/.test(new URL(saved).protocol) ? saved : '';
     } catch (e) { return ''; }
@@ -278,6 +292,7 @@
     return `<details class="exercise-video"><summary>${video ? 'Watch demo video' : 'Add demo video'}${level ? ` · ${escapeHtml(level)}` : ''}</summary>
       <div class="video-tools"><label>Video link for ${level ? `“${escapeHtml(level)}”` : 'this exercise'}<input type="url" aria-label="${escapeHtml(ex.name)} demo video URL" placeholder="Paste a YouTube, Vimeo, or other video link" value="${escapeHtml(video)}" data-id="${escapeHtml(id)}" data-field="video"></label>
         <a href="${search}" target="_blank" rel="noopener noreferrer">Find a demo ↗</a></div>
+      ${ex.sourceUrl ? `<a class="video-link" href="${escapeHtml(ex.sourceUrl)}" target="_blank" rel="noopener noreferrer">ATG demonstration reference ↗</a>` : ''}
       ${video ? `<a class="video-link" href="${escapeHtml(video)}" target="_blank" rel="noopener noreferrer">Open video ↗</a>${embed ? `<div class="video-frame"><iframe src="${escapeHtml(embed)}" title="${escapeHtml(ex.name)} demonstration" loading="lazy" allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe></div>` : ''}` : ''}
     </details>`;
   }
@@ -589,8 +604,7 @@
       userData[id] ||= {};
       userData[id].videos ||= {};
       const level = currentLevelName(id);
-      if (url) userData[id].videos[level] = url;
-      else delete userData[id].videos[level];
+      userData[id].videos[level] = url;
       saveData(STORAGE_KEY,userData);
       const card = e.target.closest('.exercise-card');
       const details = card.querySelector('.exercise-video');
@@ -671,8 +685,7 @@
         if (!valid) {input.setCustomValidity('Enter a full http or https video link.');input.reportValidity();return;}
         input.setCustomValidity('');
         userData[id].videos ||= {};
-        if (value) userData[id].videos[step.name] = value;
-        else delete userData[id].videos[step.name];
+        userData[id].videos[step.name] = value;
       } else if (levelField === 'goalSets') {
         step.goalSets = value ? String(Math.max(1,Math.min(20,Math.trunc(Number(value)) || 1))) : '';
       } else if (levelField === 'goalValue') {
@@ -849,6 +862,9 @@
 
     let html = `<h2 style="margin:0 0 6px">${escapeHtml(programData.name || currentProgram)}</h2><p class="muted" style="margin:0 0 16px">Choose a session, then log each set as you complete it.</p>`;
 
+    if (programData.sourceUrl) {
+      html += `<p class="muted">${escapeHtml(programData.sourceNote || '')} <a href="${escapeHtml(programData.sourceUrl)}" target="_blank" rel="noopener noreferrer">ATG source ↗</a></p>`;
+    }
     const dayKeys = Object.keys(programData.days || {});
 
     if (!dayKeys.length) {
