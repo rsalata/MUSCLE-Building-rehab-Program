@@ -226,6 +226,43 @@
       .level-remove{grid-column:2}
       .level-row label:first-of-type,.level-row .level-video{grid-column:1/-1}
     }
+
+    .library-search{display:none;margin:10px 0}
+    body[data-view=library] .library-search{display:block}
+    .app-tabs{position:sticky;top:0;z-index:15;background:var(--bg,#0e1116);padding:6px 0}
+    .app-tabs button{padding:8px 4px}
+    body[data-view=home] #workout-display :is(.day-title,.workout-progress,.prep-wrap,.section-title,.collapsible-content,.exercise-navigation,.workout-toolbar){display:none}
+    body[data-view=workout] #workout-display :is(.next-queue,.resume-session){display:none}
+    body[data-view=library] #workout-display :is(.next-queue,.resume-session,.day-title,.workout-progress,.prep-wrap,.exercise-body,.exercise-actions,.exercise-navigation,.workout-toolbar){display:none}
+    body[data-view=workout] .progression-settings .level-list,body[data-view=workout] .progression-settings .level-actions,body[data-view=workout] .progression-settings>p{display:none}
+    body[data-view=workout] .progression-settings[open] .level-list,body[data-view=workout] .progression-settings[open] .level-actions,body[data-view=workout] .progression-settings[open]>p{display:revert}
+    .exercise-card{scroll-margin-top:140px}
+    .exercise-card.skipped{opacity:.7}
+    .exercise-actions,.set-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .exercise-actions{margin-top:8px}
+    .exercise-navigation{display:grid;grid-template-columns:2fr 1fr;gap:10px;margin:12px 0}
+    .exercise-navigation select,.exercise-options select{width:100%}
+    .set-header,.set-row{display:grid;grid-template-columns:28px minmax(50px,.7fr) minmax(0,1fr) minmax(0,1.2fr) 30px;gap:8px;align-items:center}
+    .set-header{font-size:11px;color:var(--muted);padding:0 10px;text-transform:uppercase}
+    .set-row{padding:8px 10px;row-gap:5px}
+    .cell-label>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    .set-row input:not([type=checkbox]){min-height:44px;margin:0;padding:7px;font-size:16px}
+    .set-number{font-size:14px;color:var(--muted)}
+    .last-set{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+    .set-tools{grid-column:1/-1;justify-content:flex-end}
+    .set-note{flex:1;min-width:55px}
+    .set-note[open]{flex-basis:100%}
+    .set-note textarea{min-height:48px}
+    .quiet-btn{border:0;background:none;color:var(--muted);font:inherit;font-size:12px;padding:7px 4px;cursor:pointer}
+    .side-fields{grid-column:3/5;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+    .exercise-options{margin:10px 0;font-size:13px}
+    .exercise-options label{margin:8px 0}
+    #rest-panel{position:fixed;z-index:40;bottom:12px;left:50%;transform:translateX(-50%);width:min(95%,430px);background:#102432;border:1px solid var(--acc);border-radius:14px;padding:12px;display:flex;gap:10px;align-items:center;box-shadow:0 5px 30px #0009}
+    #rest-panel div{flex:1;display:grid;gap:2px}
+    #rest-panel strong{font-size:24px;color:var(--acc);font-variant-numeric:tabular-nums}
+    #rest-panel small{color:var(--muted)}
+    body{padding-bottom:86px}
+    @media(max-width:600px){.set-header,.set-row{grid-template-columns:22px minmax(42px,.7fr) minmax(0,1fr) minmax(0,1.15fr) 26px;gap:5px}.set-row{padding:7px}.set-header{padding:0 7px;font-size:10px}.set-row input:not([type=checkbox]){padding:5px}.exercise-card{padding:10px}.last-set{font-size:11px}}
   </style>
   <meta name="theme-color" content="#0e1116">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -260,7 +297,7 @@
     </div>
   </header>
   <main class="shell">
-    <nav class="app-tabs" aria-label="App view"><button type="button" class="active" id="view-workout" aria-current="page">Workout</button><button type="button" id="view-history">Progress &amp; history</button></nav>
+    <nav class="app-tabs" aria-label="App view"><button type="button" id="view-home">Home</button><button type="button" id="view-workout">Workout</button><button type="button" id="view-library">Library</button><button type="button" id="view-history">Progress</button></nav>
     <div class="card" id="workout-display"></div>
     <div class="card" id="history-display" hidden></div>
 
@@ -300,7 +337,7 @@
       <p class="note">Use controlled, comfortable movement. Skip anything causing sharp, increasing, or radiating pain. Mobility work does not replace assessment of persistent symptoms.</p>
     </details>
 
-    <details class="card"><summary style="font-weight:700;cursor:pointer;font-size:17px;color:var(--acc)">Data management</summary>
+    <details class="card" id="data-management"><summary style="font-weight:700;cursor:pointer;font-size:17px;color:var(--acc)">Data management</summary>
       <h3 style="margin:0 0 12px">Data Management</h3>
       <p class="muted" style="margin:0 0 12px">Export your workout data as a backup or to transfer to another device. Import previously exported data to restore your progress.</p>
       <div style="display:flex;gap:12px;flex-wrap:wrap">
@@ -312,6 +349,7 @@
     </details>
   </main>
   <button type="button" id="back-to-session" aria-label="Back to session">↑ Session</button>
+<aside id="rest-panel" hidden><div><small id="rest-label">Rest</small><strong id="rest-clock">01:30</strong></div><button class="timer-btn" id="rest-add">+30s</button><button class="timer-btn" id="rest-stop">Dismiss</button></aside>
   <footer>ATG Workout Plus · Data saved locally on this device. Export a backup regularly.</footer>
 
   <script>
@@ -397,7 +435,7 @@
   })();
   </script>
   <script src="workout-data.js"></script>
-  <script src="workout-app.js?v=28"></script>
+  <script src="workout-app.js?v=29"></script>
   <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {

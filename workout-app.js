@@ -32,20 +32,56 @@
   const historyViewButton = document.getElementById('view-history');
   const backToSessionButton = document.getElementById('back-to-session');
 
+  let activeView = 'home';
+  let restDeadline = 0;
+  let restTicker;
+  let restDuration = Number(localStorage.getItem('atgplus_rest_seconds')) || 90;
+  const viewButtons = {home:document.getElementById('view-home'),workout:workoutViewButton,library:document.getElementById('view-library'),history:historyViewButton};
+
   function setView(view, scroll = true) {
-    const history = view === 'history';
-    workoutDisplay.hidden = history;
-    historyDisplay.hidden = !history;
-    workoutViewButton.classList.toggle('active',!history);
-    historyViewButton.classList.toggle('active',history);
-    workoutViewButton.setAttribute('aria-current',history ? 'false' : 'page');
-    historyViewButton.setAttribute('aria-current',history ? 'page' : 'false');
+    activeView = view;
+    if (view !== 'library') {
+      const search=workoutDisplay.querySelector('#library-search');
+      if(search) search.value='';
+      workoutDisplay.querySelectorAll('.exercise-card[hidden]').forEach(card=>card.hidden=false);
+    }
+    document.body.dataset.view = view;
+    workoutDisplay.hidden = view === 'history';
+    historyDisplay.hidden = view !== 'history';
+    document.getElementById('morning-routine').hidden = view !== 'home';
+    document.getElementById('mobility-hub').hidden = view !== 'home';
+    document.getElementById('data-management').hidden = view !== 'library';
+    Object.entries(viewButtons).forEach(([key,button]) => {
+      button.classList.toggle('active',key===view);
+      button.setAttribute('aria-current',key===view?'page':'false');
+    });
+    if (view === 'history') renderHistory();
     if (scroll) window.scrollTo({top:0,behavior:'smooth'});
     updateBackToSession();
   }
 
   function updateBackToSession() {
-    backToSessionButton.classList.toggle('visible',window.scrollY > 550 || !historyDisplay.hidden);
+    backToSessionButton.classList.toggle('visible',activeView==='workout' && window.scrollY > 550);
+  }
+
+  function startCountdown(seconds, label = 'Rest') {
+    clearInterval(restTicker);
+    restDeadline = Date.now() + seconds * 1000;
+    const panel = document.getElementById('rest-panel');
+    panel.hidden = false;
+    document.getElementById('rest-label').textContent = label;
+    const tick = () => {
+      const left = Math.max(0,Math.ceil((restDeadline-Date.now())/1000));
+      document.getElementById('rest-clock').textContent = left ? formatTime(left).slice(-5) : 'Done';
+      if (!left) clearInterval(restTicker);
+    };
+    tick();
+    restTicker = setInterval(tick,250);
+  }
+
+  function stopCountdown() {
+    clearInterval(restTicker);
+    document.getElementById('rest-panel').hidden = true;
   }
 
   // =========================
@@ -100,6 +136,12 @@
     return `${program}_${workout}_${dayKey}_${section}_${index}`;
   }
 
+  const publicProgressions = [
+    {match:/^ATG Split Squat(?: Progression)?$/i,names:['Supported elevated front foot','Unassisted elevated front foot','Floor-level split squat','Loaded split squat'],source:'https://app.atgonlinecoaching.com/articles/article-atg-physical-fitness-program'},
+    {match:/^L[- ]?Sit(?: Progression)?$/i,names:['Bent knees','One leg extended','Both legs extended'],source:'https://app.atgonlinecoaching.com/articles/article-pain-free-running-and-sprinting-manual'},
+    {match:/^(?:Full )?Pull[- ]?up(?: Progression)?$/i,names:['Leg-assisted pull-up','Controlled lowering','Full pull-up'],source:'https://app.atgonlinecoaching.com/articles/article-csu-fitness-regimen-1'},
+    {match:/^(?:Full )?Push[- ]?up(?: Progression)?$/i,names:['Knee-supported push-up','Full push-up'],source:'https://app.atgonlinecoaching.com/articles/article-csu-fitness-regimen-1'}
+  ];
   const exerciseDefaults = new Map();
   Object.entries(WORKOUT_PROGRAMS).forEach(([program, data]) => {
     Object.keys(data.workouts).forEach(workout => {
@@ -107,6 +149,11 @@
         Object.entries(sections).forEach(([section, exercises]) => {
           if (!Array.isArray(exercises)) return;
           exercises.forEach((ex,index) => {
+            const template = publicProgressions.find(item=>item.match.test(ex.name));
+            if (template && !ex.progressions?.length) {
+              ex.progressions = template.names.map(name=>({name,goalSets:String(prescribedSetCount(ex)),targetReps:ex.reps || ''}));
+              ex.sourceUrl = template.source;
+            }
             if (ex.progressions?.length) exerciseDefaults.set(getExerciseId(program,workout,day,section,index),ex);
           });
         });
@@ -131,11 +178,11 @@
   }
 
   function hasLoggedSet(set) {
-    return Boolean(set.done || set.weight || set.notes || (set.reps && !set.suggested));
+    return Boolean(set.done || (set.weight && !set.autoWeight) || set.notes || set.rightReps || set.rightWeight || (set.reps && !set.suggested));
   }
 
   function hasLoggedEntry(entry) {
-    return Boolean(entry?.notes || entry?.sets?.some(hasLoggedSet));
+    return Boolean(entry?.notes || entry?.skipped || entry?.feedback || entry?.substitute || entry?.sets?.some(hasLoggedSet));
   }
 
   function getExerciseEntry(id, ex) {
@@ -154,7 +201,13 @@
         return saved;
       }
     }
-    return {sets: Array.from({length:target.sets}, () => newSet(target.reps)), notes:'', level:currentLevelName(id), target};
+    const previous = previousEntryData(id);
+    const prior = previous?.entry.level === currentLevelName(id) ? previous.entry.sets : [];
+    return {sets: Array.from({length:target.sets}, (_,i) => {
+      const set = newSet(target.reps);
+      if (prior[i]?.done) {set.weight = prior[i].weight || ''; set.autoWeight = true;}
+      return set;
+    }), notes:'', level:currentLevelName(id), target};
   }
 
   function refreshPrescription(id, ex) {
@@ -181,17 +234,10 @@
     return date ? {date,entry:entries[date]} : null;
   }
 
-  function previousEntry(id) {
-    const previous = previousEntryData(id);
-    if (!previous) return '';
-    const logged = previous.entry.sets.filter(hasLoggedSet);
-    return `Previous (${previous.date}): ${logged.map(set => [set.reps || '—', set.weight ? set.weight+' lb' : 'bodyweight'].join(' @ ')).join(' · ')}`;
-  }
-
   function progressionLevels(id) {
     const record = userData[id] || {};
     return Array.isArray(record.progressionLevels) && record.progressionLevels.length
-      ? record.progressionLevels : exerciseDefaults.get(id)?.progressions || [{name:record.progression || 'Level 1',goalSets:'',goalValue:''}];
+      ? record.progressionLevels : (!record.progression || exerciseDefaults.get(id)?.progressions.some(level=>level.name===record.progression) ? exerciseDefaults.get(id)?.progressions : null) || [{name:record.progression || 'Level 1',goalSets:'',goalValue:''}];
   }
 
   function currentLevelName(id) {
@@ -321,17 +367,19 @@
 
   function setProgress(program, workout, dayKey, date) {
     const day = WORKOUT_PROGRAMS[program]?.days?.[dayKey] || {};
-    let done = 0, total = 0;
+    let done = 0, total = 0, skipped = 0;
     Object.entries(day).forEach(([section, exercises]) => {
       if (!Array.isArray(exercises)) return;
       exercises.forEach((ex, index) => {
         const id = getExerciseId(program, workout, dayKey, section, index);
-        const rows = userData[id]?.entries?.[date]?.sets;
+        const entry = userData[id]?.entries?.[date];
+        const rows = entry?.sets;
+        if (entry?.skipped) skipped++;
         total += rows?.length || prescription(id,ex).sets;
         done += rows?.filter(row => row.done).length || 0;
       });
     });
-    return {done,total};
+    return {done,total,skipped};
   }
 
   function formatTime(seconds) {
@@ -618,24 +666,49 @@
   }
 
   function attachInputListeners() {
+    workoutDisplay.querySelector('#resume-session')?.addEventListener('click', () => {
+      const session = Object.values(sessionData).filter(s => s.status==='in_progress' && WORKOUT_PROGRAMS[s.program]?.days?.[s.dayKey]).sort((a,b)=>(b.startedAt||'').localeCompare(a.startedAt||''))[0];
+      if (session) {
+        currentProgram=session.program; currentWorkout=session.workout; currentDay=session.dayKey; selectedDate=session.date;
+        programSelect.value=currentProgram; updateWorkoutSelector(currentProgram); currentWorkout=session.workout; workoutSelect.value=currentWorkout;
+        renderWorkout(); setView('workout');
+        const next=workoutDisplay.querySelector('.exercise-card:not(.completed):not(.skipped)');
+        next?.scrollIntoView({block:'start',behavior:'smooth'});
+      }
+    });
+    workoutDisplay.querySelectorAll('.exercise-toggle').forEach(button => button.addEventListener('click',()=>{
+      const body=button.closest('.exercise-card').querySelector('.exercise-body');
+      body.hidden=!body.hidden;
+      button.setAttribute('aria-expanded',String(!body.hidden));
+      button.textContent=body.hidden?'Show sets':'Hide sets';
+    }));
+    workoutDisplay.querySelector('#library-search')?.addEventListener('input',event=>{
+      const query=event.target.value.trim().toLowerCase();
+      workoutDisplay.querySelectorAll('.exercise-card').forEach(card=>{card.hidden=activeView==='library' && !card.querySelector('.exercise-top').textContent.toLowerCase().includes(query);});
+    });
+    workoutDisplay.querySelector('#exercise-jump')?.addEventListener('change',event=>{
+      const card=document.getElementById(event.target.value);
+      if(card){card.querySelector('.exercise-body').hidden=false;card.querySelector('.exercise-toggle').textContent='Hide sets';card.querySelector('.exercise-toggle').setAttribute('aria-expanded','true');card.scrollIntoView({block:'start',behavior:'smooth'});}
+    });
+    workoutDisplay.querySelector('#rest-duration')?.addEventListener('change',event=>{
+      restDuration=Number(event.target.value);localStorage.setItem('atgplus_rest_seconds',String(restDuration));
+    });
     workoutDisplay.querySelector('#open-next')?.addEventListener('click', () => {
       currentDay = queuedDay(currentProgram,currentWorkout);
       localStorage.setItem('atgplus_day_'+currentProgram+'_'+currentWorkout,currentDay);
       selectedDate = localDate();
       renderWorkout();
+      setView('workout');
       workoutDisplay.scrollIntoView({behavior:'smooth',block:'start'});
     });
     workoutDisplay.querySelector('#skip-next')?.addEventListener('click', () => {
       queueData[`${currentProgram}|${currentWorkout}`] = nextDayAfter(currentProgram,queuedDay(currentProgram,currentWorkout));
       saveData(QUEUE_KEY,queueData);
-      currentDay = queuedDay(currentProgram,currentWorkout);
-      localStorage.setItem('atgplus_day_'+currentProgram+'_'+currentWorkout,currentDay);
-      selectedDate = localDate();
       renderWorkout();
-      workoutDisplay.scrollIntoView({behavior:'smooth',block:'start'});
     });
     workoutDisplay.querySelectorAll('[data-choose-day]').forEach(button => button.addEventListener('click', () => {
       currentDay = button.dataset.chooseDay;
+      if(activeView==='home') setView('workout');
       localStorage.setItem('atgplus_day_'+currentProgram+'_'+currentWorkout, currentDay);
       renderWorkout();
       workoutDisplay.scrollIntoView({behavior:'smooth',block:'start'});
@@ -730,7 +803,7 @@
     };
     workoutDisplay.querySelectorAll('[data-field="video"]').forEach(attachVideoListener);
     workoutDisplay.querySelectorAll('[data-id][data-field]:not([data-field="video"])').forEach(input => {
-      input.addEventListener(input.type === 'checkbox' ? 'change' : 'input', e => {
+      input.addEventListener(input.type === 'checkbox' || input.tagName === 'SELECT' ? 'change' : 'input', e => {
         const {id,field,index} = e.target.dataset;
         const ex = WORKOUT_PROGRAMS[currentProgram].days[currentDay][e.target.closest('.exercise-card').dataset.section][Number(e.target.closest('.exercise-card').dataset.exerciseIndex)];
         const entry = editExerciseEntry(id, ex);
@@ -740,15 +813,30 @@
         if (index !== undefined) {
           entry.sets[Number(index)][field] = value;
           if (field === 'reps') entry.sets[Number(index)].suggested = false;
+          if (field === 'weight') entry.sets[Number(index)].autoWeight = false;
         }
         else entry[field] = value;
         saveData(STORAGE_KEY, userData);
         if (field === 'done') {
+          if (value) {
+            entry.skipped = false;
+            saveData(STORAGE_KEY,userData);
+            startCountdown(restDuration);
+            const key=getSessionRecordKey(currentProgram,currentWorkout,currentDay,selectedDate);
+            if (!sessionData[key]) {toggleTimer(key);return;}
+          }
+          const exerciseCard = e.target.closest('.exercise-card');
+          if (entry.sets.every(set => set.done)) {
+            exerciseCard.querySelector('.exercise-body').hidden = true;
+            exerciseCard.querySelector('.exercise-toggle').setAttribute('aria-expanded','false');
+            exerciseCard.querySelector('.exercise-toggle').textContent = 'Completed · Show sets';
+          }
+
           e.target.closest('.set-row')?.classList.toggle('checked', value);
           e.target.closest('.exercise-card')?.classList.toggle('completed', entry.sets.length > 0 && entry.sets.every(set => set.done));
           const progress = setProgress(currentProgram,currentWorkout,currentDay,selectedDate);
           const countEl = workoutDisplay.querySelector('#set-progress');
-          if (countEl) countEl.textContent = `${progress.done} of ${progress.total} sets complete`;
+          if (countEl) countEl.textContent = `${progress.done} of ${progress.total} sets complete${progress.skipped?' · '+progress.skipped+' exercise(s) skipped':''}`;
           const finishBtn = workoutDisplay.querySelector('#finish-workout');
           if (finishBtn) finishBtn.disabled = progress.done === 0;
           const status = e.target.closest('.exercise-card').querySelector('.level-progress');
@@ -777,10 +865,28 @@
           prior[i] ? {...newSet(prior[i].reps || target.reps), weight:prior[i].weight || ''} : newSet(target.reps));
         entry.level = currentLevelName(id);
       }
-      if (action === 'add') entry.sets.push(newSet(prescription(id,ex,entry.level).reps));
+      if (action === 'add') {
+        const previous = entry.sets.at(-1);
+        entry.sets.push({...newSet(previous?.reps || prescription(id,ex,entry.level).reps),weight:previous?.weight || '',autoWeight:true});
+      }
+      if (action === 'copy-set') {
+        const row = Number(index);
+        const previous = entry.sets[row-1];
+        if (previous) Object.assign(entry.sets[row],{reps:previous.reps,weight:previous.weight,suggested:false,autoWeight:false});
+      }
+      if (action === 'skip-exercise') entry.skipped = !entry.skipped;
+      if (action === 'sides') entry.separateSides = !entry.separateSides;
+      if (action === 'hold') {
+        const match = String(entry.sets[Number(index)].reps).match(/(\d+(?:\.\d+)?)(?:\s*[-–]\s*\d+(?:\.\d+)?)?\s*(seconds?|secs?|s\b|minutes?|mins?|m\b)/i);
+        if (match) startCountdown(Number(match[1]) * (/^m/i.test(match[2])?60:1),'Hold');
+        return;
+      }
       if (action === 'remove' && entry.sets.length > 1) entry.sets.splice(Number(index),1);
       saveData(STORAGE_KEY,userData);
+      const top = card.getBoundingClientRect().top;
       renderWorkout();
+      const updated = document.getElementById('exercise-'+id);
+      if (updated) window.scrollBy(0,updated.getBoundingClientRect().top-top);
     }));
   }
 
@@ -812,7 +918,7 @@
     return `<section class="progress-panel" aria-label="Exercise progress">
       <h3>Exercise progress</h3><p class="muted">Completed sets from finished workouts for this training day. Latest 8 sessions.</p>
       <label for="progress-exercise">Exercise<select id="progress-exercise">${exercises.map(ex => `<option value="${escapeHtml(ex.id)}" ${ex.id===progressExerciseId?'selected':''}>${escapeHtml(ex.name)}</option>`).join('')}</select></label>
-      ${logged.length ? `<div class="progress-history">${logged.map(session => `<div class="progress-entry"><strong>${escapeHtml(session.date)}</strong><div>${userData[progressExerciseId]?.entries?.[session.date]?.level ? `<small>Level: ${escapeHtml(userData[progressExerciseId].entries[session.date].level)}</small>` : ''}${sessionExerciseRows(session,progressExerciseId).map(set => `<div>Set ${set.number}: ${escapeHtml(set.reps || 'reps not entered')}${set.weight ? ` · ${escapeHtml(set.weight)} lb` : ''}${set.notes ? ` · ${escapeHtml(set.notes)}` : ''}</div>`).join('')}</div></div>`).join('')}</div>` : '<p class="muted">No finished sessions with completed sets for this exercise yet.</p>'}
+      ${logged.length ? `<div class="progress-history">${logged.map(session => `<div class="progress-entry"><strong>${escapeHtml(session.date)}</strong><div>${userData[progressExerciseId]?.entries?.[session.date]?.level ? `<small>Level: ${escapeHtml(userData[progressExerciseId].entries[session.date].level)}</small>` : ''}${sessionExerciseRows(session,progressExerciseId).map(set => `<div>Set ${set.number}: ${escapeHtml(set.reps || 'reps not entered')}${set.weight ? ` · ${escapeHtml(set.weight)} lb` : ''}${set.rightReps || set.rightWeight ? ` · Right: ${escapeHtml(set.rightWeight || '—')} × ${escapeHtml(set.rightReps || '—')}` : ''}${set.notes ? ` · ${escapeHtml(set.notes)}` : ''}</div>`).join('')}</div></div>`).join('')}</div>` : '<p class="muted">No finished sessions with completed sets for this exercise yet.</p>'}
     </section>`;
   }
 
@@ -823,9 +929,9 @@
         const name = WORKOUT_PROGRAMS[session.program].name;
         const day = WORKOUT_PROGRAMS[session.program].days[session.dayKey].name || session.dayKey;
         const count = setProgress(session.program,session.workout,session.dayKey,session.date);
-        const results = exerciseList(session.program,session.workout,session.dayKey).map(ex => ({...ex,rows:sessionExerciseRows(session,ex.id),notes:userData[ex.id]?.entries?.[session.date]?.notes || '',level:userData[ex.id]?.entries?.[session.date]?.level || ''})).filter(ex => ex.rows.length || ex.notes);
+        const results = exerciseList(session.program,session.workout,session.dayKey).map(ex => ({...ex,rows:sessionExerciseRows(session,ex.id),notes:userData[ex.id]?.entries?.[session.date]?.notes || '',skipped:userData[ex.id]?.entries?.[session.date]?.skipped,substitute:userData[ex.id]?.entries?.[session.date]?.substitute,feedback:userData[ex.id]?.entries?.[session.date]?.feedback,resistance:userData[ex.id]?.entries?.[session.date]?.resistance,level:userData[ex.id]?.entries?.[session.date]?.level || ''})).filter(ex => ex.rows.length || ex.notes || ex.skipped);
         return `<details class="history-session"><summary class="history-row"><span><strong>${escapeHtml(day)}</strong><small>${escapeHtml(name)} · ${escapeHtml(session.date)}</small></span><span>${count.done}/${count.total} sets · ${formatTime(elapsedSeconds(session))}</span></summary>
-          <div class="history-results">${results.map(ex => `<div class="history-exercise"><strong>${escapeHtml(ex.name)}</strong>${ex.level ? `<small>Level: ${escapeHtml(ex.level)}</small>` : ''}${ex.rows.map(set => `<div>Set ${set.number}: ${escapeHtml(set.reps || 'reps not entered')}${set.weight ? ` · ${escapeHtml(set.weight)} lb` : ''}${set.notes ? ` · ${escapeHtml(set.notes)}` : ''}</div>`).join('')}${ex.notes ? `<div>Exercise note: ${escapeHtml(ex.notes)}</div>` : ''}</div>`).join('') || '<p class="muted">No exercise results saved.</p>'}
+          <div class="history-results">${results.map(ex => `<div class="history-exercise"><strong>${escapeHtml(ex.name)}</strong>${ex.level ? `<small>Level: ${escapeHtml(ex.level)}</small>` : ''}${ex.skipped?' <small>Skipped</small>':''}${ex.substitute?`<small>Substitute: ${escapeHtml(ex.substitute)}</small>`:''}${ex.feedback?`<small>${escapeHtml(ex.feedback)}</small>`:''}${ex.resistance?`<small>${escapeHtml(ex.resistance)}</small>`:''}${ex.rows.map(set => `<div>Set ${set.number}: ${escapeHtml(set.reps || 'reps not entered')}${set.weight ? ` · ${escapeHtml(set.weight)} lb` : ''}${set.rightReps || set.rightWeight ? ` · Right: ${escapeHtml(set.rightWeight || '—')} × ${escapeHtml(set.rightReps || '—')}` : ''}${set.notes ? ` · ${escapeHtml(set.notes)}` : ''}</div>`).join('')}${ex.notes ? `<div>Exercise note: ${escapeHtml(ex.notes)}</div>` : ''}</div>`).join('') || '<p class="muted">No exercise results saved.</p>'}
             <button type="button" class="timer-btn" data-history-program="${escapeHtml(session.program)}" data-history-workout="${escapeHtml(session.workout)}" data-history-day="${escapeHtml(session.dayKey)}" data-history-date="${escapeHtml(session.date)}">Open workout log</button></div></details>`;
       }).join('') : '<p class="muted">Finish a workout to see it here.</p>'}</div></details>`;
     historyDisplay.querySelector('#progress-exercise')?.addEventListener('change', e => {
@@ -875,9 +981,12 @@
     const preferredDay = localStorage.getItem('atgplus_day_'+currentProgram+'_'+currentWorkout);
     if (!dayKeys.includes(currentDay)) currentDay = dayKeys.includes(preferredDay) ? preferredDay : dayKeys[0];
     const dayIndex = dayKeys.indexOf(currentDay);
+    html += '<label class="library-search">Find exercise in this session<input type="search" id="library-search" placeholder="Search exercises"></label>';
     const suggested = queuedDay(currentProgram,currentWorkout);
     const afterSuggested = nextDayAfter(currentProgram,suggested);
-    html += `<div class="next-queue"><div><small>UP NEXT IN THIS PROGRAM</small><strong>${escapeHtml(programData.days[suggested]?.name || suggested)}</strong><span>${dayKeys.length > 1 ? 'Skipping opens the following workout. The skipped workout stays in the program and is not marked finished.' : 'This program repeats the same workout.'}</span></div><div><button type="button" class="timer-btn" id="open-next">Open workout</button>${dayKeys.length > 1 ? `<button type="button" class="timer-btn" id="skip-next">Skip to ${escapeHtml(programData.days[afterSuggested]?.name || afterSuggested)}</button>` : ''}</div></div>`;
+    const unfinished = Object.values(sessionData).some(session=>session.status==='in_progress' && WORKOUT_PROGRAMS[session.program]?.days?.[session.dayKey]);
+    if (unfinished) html += '<button class="timer-btn resume-session" id="resume-session">Resume unfinished workout →</button>';
+    html += `<div class="next-queue"><div><small>UP NEXT IN THIS PROGRAM</small><strong>${escapeHtml(programData.days[suggested]?.name || suggested)}</strong><span>${dayKeys.length > 1 ? 'Skip changes the next suggested session.' : 'This program repeats the same workout.'}</span></div><div><button type="button" class="timer-btn" id="open-next">Open workout</button>${dayKeys.length > 1 ? `<button type="button" class="timer-btn" id="skip-next">Skip to ${escapeHtml(programData.days[afterSuggested]?.name || afterSuggested)}</button>` : ''}</div></div>`;
     html += `${dayKeys.length > 1 ? `<div class="session-nav"><strong>Sessions · ${dayIndex+1} of ${dayKeys.length}</strong><div><button type="button" class="timer-btn" data-step-day="-1" ${dayIndex===0?'disabled':''}>← Previous</button><button type="button" class="timer-btn" data-step-day="1" ${dayIndex===dayKeys.length-1?'disabled':''}>Next →</button></div></div>` : '<div class="session-nav"><strong>Session</strong></div>'}<div class="session-picker ${dayKeys.length===1?'single':''}" aria-label="Program sessions">${dayKeys.map((key,index) => {
       const session = sessionData[getSessionRecordKey(currentProgram,currentWorkout,key,selectedDate)];
       const state = session?.status === 'completed' ? 'Finished' : session ? 'In progress' : 'Not started';
@@ -907,9 +1016,10 @@
             ${session?.status === 'in_progress' ? `<button class="timer-btn finish-btn" id="finish-workout" onclick="finishWorkout('${recordKey}')" ${progress.done ? '' : 'disabled'}>Finish workout</button>` : ''}
           </div>
         </div>
-        <div class="workout-progress"><span id="set-progress" aria-live="polite">${progress.done} of ${progress.total} sets complete</span><button type="button" id="show-history">View progress & history</button></div>
+        <div class="workout-progress"><span id="set-progress" aria-live="polite">${progress.done} of ${progress.total} sets complete${progress.skipped?' · '+progress.skipped+' exercise(s) skipped':''}</span><button type="button" id="show-history">View progress & history</button></div>
       `;
 
+      html += `<div class="exercise-navigation"><label>Jump to exercise<select id="exercise-jump"><option value="">Select exercise</option>${exerciseList(currentProgram,currentWorkout,dayKey).map(ex=>`<option value="exercise-${escapeHtml(ex.id)}">${escapeHtml(ex.name)}</option>`).join('')}</select></label><label>Rest timer<select id="rest-duration">${[30,60,90,120,180,240].map(seconds=>`<option value="${seconds}" ${seconds===restDuration?'selected':''}>${seconds} sec</option>`).join('')}</select></label></div>`;
       html += renderPrep(sessionId,prepDayType(currentProgram,dayKey,day),'warm');
 
       Object.keys(day).forEach(sectionKey => {
@@ -934,31 +1044,46 @@
         exercises.forEach((ex, idx) => {
           const id = getExerciseId(currentProgram, currentWorkout, dayKey, sectionKey, idx);
           const saved = getExerciseEntry(id, ex);
-          const previous = previousEntry(id);
           const previousData = previousEntryData(id);
           const canCopy = previousData && (!previousData.entry.level || previousData.entry.level === currentLevelName(id)) && !hasLoggedEntry(saved);
           const target = saved.target || prescription(id,ex,saved.level);
           const field = (key,placeholder,value,index) => key === 'notes'
             ? `<textarea rows="2" aria-label="${escapeHtml(ex.name)} set ${index+1} note" placeholder="${escapeHtml(placeholder)}" data-id="${escapeHtml(id)}" data-index="${index}" data-field="${key}">${escapeHtml(value || '')}</textarea>`
-            : `<input type="text" inputmode="${key === 'weight' ? 'decimal' : 'text'}" aria-label="${escapeHtml(ex.name)} set ${index+1} ${key}" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(value || '')}" data-id="${escapeHtml(id)}" data-index="${index}" data-field="${key}">`;
+            : `<input type="text" inputmode="${key.toLowerCase().includes('weight') ? 'decimal' : 'text'}" aria-label="${escapeHtml(ex.name)} set ${index+1} ${key}" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(value || '')}" data-id="${escapeHtml(id)}" data-index="${index}" data-field="${key}">`;
           html += `
-            <div class="exercise-card ${saved.sets.length && saved.sets.every(set => set.done) ? 'completed' : ''}" data-section="${escapeHtml(sectionKey)}" data-exercise-index="${idx}">
+            <div id="exercise-${escapeHtml(id)}" class="exercise-card ${saved.sets.length && saved.sets.every(set => set.done) ? 'completed' : ''} ${saved.skipped?'skipped':''}" data-section="${escapeHtml(sectionKey)}" data-exercise-index="${idx}">
               <div class="exercise-top">
-                <div><strong>${escapeHtml(ex.name || '')}</strong><div class="exercise-target">Target: ${target.sets} set${target.sets===1?'':'s'} · ${escapeHtml(target.reps || 'as prescribed')}${saved.level !== currentLevelName(id) ? ' · Logged at '+escapeHtml(saved.level) : ''}</div>${ex.notes ? `<div class="note">${escapeHtml(ex.notes)}</div>` : ''}</div>
+                <div><strong>${escapeHtml(saved.substitute || ex.name || '')}</strong>${saved.substitute?' <small>(substitute for '+escapeHtml(ex.name)+')</small>':''}<div class="exercise-target">Target: ${target.sets} set${target.sets===1?'':'s'} · ${escapeHtml(target.reps || 'as prescribed')}${saved.level !== currentLevelName(id) ? ' · Logged at '+escapeHtml(saved.level) : ''}</div>${ex.notes ? `<div class="note">${escapeHtml(ex.notes)}</div>` : ''}</div>
               </div>
+              <div class="exercise-actions"><button class="timer-btn exercise-toggle" type="button" aria-expanded="${!saved.skipped && !saved.sets.every(set=>set.done)}">${saved.skipped?'Skipped · Show sets':saved.sets.every(set=>set.done)?'Completed · Show sets':'Hide sets'}</button><button class="timer-btn" data-action="skip-exercise" data-id="${escapeHtml(id)}">${saved.skipped?'Unskip':'Skip exercise'}</button></div>
               ${renderProgression(id,ex)}
               ${renderExerciseVideo(id,ex)}
-              ${previous ? `<div class="previous-log">${escapeHtml(previous)}</div>` : ''}
+              <div class="exercise-body" ${saved.skipped || saved.sets.every(set=>set.done)?'hidden':''}>
               ${canCopy ? `<button type="button" class="timer-btn copy-last" data-id="${escapeHtml(id)}" data-action="copy">Copy last results · ${escapeHtml(previousData.date)}</button>` : ''}
-              <div class="set-list">${saved.sets.map((set,i) => `<div class="set-row ${set.done?'checked':''}">
-                <label class="set-check">${i+1}<input type="checkbox" aria-label="${escapeHtml(ex.name)} set ${i+1} complete" data-id="${escapeHtml(id)}" data-index="${i}" data-field="done" ${set.done?'checked':''}></label>
-                <label>Reps / time${field('reps',target.reps || '—',set.reps,i)}</label>
-                <label>Weight (lb)${field('weight','—',set.weight,i)}</label>
-                <button type="button" class="timer-btn remove-set" aria-label="Remove set ${i+1} from ${escapeHtml(ex.name)}" title="Remove set" data-id="${escapeHtml(id)}" data-action="remove" data-index="${i}" ${saved.sets.length===1?'disabled':''}>×</button>
-                <label class="set-note">Notes${field('notes','Optional',set.notes,i)}</label>
-              </div>`).join('')}</div>
+              <div class="set-list">
+              <div class="set-header"><span>Set</span><span>Last</span><span>${saved.separateSides?'Left wt':escapeHtml(saved.resistance || 'Weight (lb)')}</span><span>${saved.separateSides?'Left reps':'Reps / time'}</span><span>✓</span></div>
+              ${saved.sets.map((set,i) => {
+                const prior=previousData?.entry.sets[i];
+                const timed=/\d+\s*(seconds?|secs?|minutes?|mins?)/i.test(set.reps);
+                return `<div class="set-row ${set.done?'checked':''}">
+                  <strong class="set-number">${i+1}</strong>
+                  <span class="last-set">${prior?.done?escapeHtml((prior.weight || 'BW')+' × '+(prior.reps || '—')):'—'}</span>
+                  <label class="cell-label"><span>Weight (lb)</span>${field('weight','—',set.weight,i)}</label>
+                  <label class="cell-label"><span>Reps / time</span>${field('reps',target.reps || '—',set.reps,i)}</label>
+                  <label class="set-check"><input type="checkbox" aria-label="${escapeHtml(ex.name)} set ${i+1} complete" data-id="${escapeHtml(id)}" data-index="${i}" data-field="done" ${set.done?'checked':''}></label>
+                  ${saved.separateSides?`<div class="side-fields"><label>Right weight${field('rightWeight','—',set.rightWeight,i)}</label><label>Right reps${field('rightReps',target.reps,set.rightReps,i)}</label></div>`:''}
+                  <div class="set-tools"><details class="set-note" ${set.notes?'open':''}><summary>${set.notes?'Notes •':'Notes'}</summary><label>Set note${field('notes','Optional',set.notes,i)}</label></details>
+                    ${i>0?`<button class="quiet-btn" data-action="copy-set" data-id="${escapeHtml(id)}" data-index="${i}">Copy above</button>`:''}
+                    ${timed?`<button class="quiet-btn" data-action="hold" data-id="${escapeHtml(id)}" data-index="${i}">Start hold</button>`:''}
+                    ${saved.sets.length>1?`<button class="quiet-btn" data-action="remove" data-id="${escapeHtml(id)}" data-index="${i}" aria-label="Remove set ${i+1}">Remove</button>`:''}
+                  </div>
+                </div>`;
+              }).join('')}</div>
               <button type="button" class="timer-btn" data-id="${escapeHtml(id)}" data-action="add">+ Add set</button>
+              <button type="button" class="timer-btn" data-id="${escapeHtml(id)}" data-action="sides">${saved.separateSides?'Single set values':'Track sides separately'}</button>
+              <details class="exercise-options"><summary>Exercise options</summary><label>Resistance<select data-id="${escapeHtml(id)}" data-field="resistance">${['Weight (lb)','Bodyweight','Band','Assisted','Other'].map(type=>`<option ${saved.resistance===type?'selected':''}>${type}</option>`).join('')}</select></label><label>Substitute exercise<input data-id="${escapeHtml(id)}" data-field="substitute" value="${escapeHtml(saved.substitute||'')}" placeholder="Optional alternative"></label><label>Feedback<select data-id="${escapeHtml(id)}" data-field="feedback"><option value="">Choose feedback</option>${['Too difficult','Comfortable','Ready to progress'].map(value=>`<option ${saved.feedback===value?'selected':''}>${value}</option>`).join('')}</select></label></details>
               <details class="exercise-notes" ${saved.notes ? 'open' : ''}><summary>Exercise notes${saved.notes ? ' · saved' : ''}</summary><textarea rows="2" aria-label="${escapeHtml(ex.name)} exercise notes" placeholder="Form, symptoms, or adjustments" data-id="${escapeHtml(id)}" data-field="notes">${escapeHtml(saved.notes || '')}</textarea></details>
+              </div>
             </div>`;
         });
         html += `</div></div>`;
@@ -1062,7 +1187,7 @@
     localStorage.setItem(PREF_KEY,currentProgram);
     updateWorkoutSelector(currentProgram);
     renderWorkout();
-    setView('workout');
+    setView(activeView);
   });
 
   workoutSelect.addEventListener('change', e => {
@@ -1070,9 +1195,13 @@
     currentDay = '';
     localStorage.setItem('atgplus_workout_'+currentProgram,currentWorkout);
     renderWorkout();
-    setView('workout');
+    setView(activeView);
   });
 
+  document.getElementById('view-home').addEventListener('click',()=>setView('home'));
+  document.getElementById('view-library').addEventListener('click',()=>setView('library'));
+  document.getElementById('rest-stop').addEventListener('click',stopCountdown);
+  document.getElementById('rest-add').addEventListener('click',()=>startCountdown(Math.max(0,Math.ceil((restDeadline-Date.now())/1000))+30,document.getElementById('rest-label').textContent));
   workoutViewButton.addEventListener('click', () => setView('workout'));
   historyViewButton.addEventListener('click', () => setView('history'));
   backToSessionButton.addEventListener('click', () => setView('workout'));
@@ -1085,7 +1214,7 @@
   populateProgramSelector();
   updateWorkoutSelector(currentProgram);
   renderWorkout();
-  setView('workout',false);
+  setView('home',false);
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   if (location.hash === '#history-display') history.replaceState(null,'',location.pathname+location.search);
   window.addEventListener('load', () => window.scrollTo(0,0),{once:true});
