@@ -263,7 +263,16 @@
     #rest-panel small{color:var(--muted)}
     body{padding-bottom:86px}
     @media(max-width:600px){.set-header,.set-row{grid-template-columns:22px minmax(42px,.7fr) minmax(0,1fr) minmax(0,1.15fr) 26px;gap:5px}.set-row{padding:7px}.set-header{padding:0 7px;font-size:10px}.set-row input:not([type=checkbox]){padding:5px}.exercise-card{padding:10px}.last-set{font-size:11px}}
-  </style>
+
+    .return-plan{border:1px solid var(--acc);border-radius:14px;padding:16px;margin:14px 0}
+    .return-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+    .return-plan input,.return-plan select{width:100%;min-height:44px;font-size:16px}
+    .return-plan label{font-size:14px;display:block}
+    .return-plan summary{cursor:pointer;font-weight:700}
+    .return-plan p{line-height:1.5}.return-plan button{margin:8px 8px 0 0}
+    .return-plan input[type=checkbox]{width:20px;min-height:20px;margin-right:8px}
+    .return-plan .return-status{font-weight:700;color:var(--acc)}
+    </style>
   <meta name="theme-color" content="#0e1116">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
@@ -435,7 +444,8 @@
   })();
   </script>
   <script src="workout-data.js"></script>
-  <script src="workout-app.js?v=29"></script>
+  <script src="return-training.js?v=30"></script>
+  <script src="workout-app.js?v=30"></script>
   <script>
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {

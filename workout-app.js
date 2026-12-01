@@ -1,4 +1,4 @@
-﻿(function(){
+(function(){
   // ATGPlus uses separate storage from the older PHLUL app on the same origin.
   const STORAGE_KEY = 'atgplus_exercise_logs_v2';
   const SESSION_KEY = 'atgplus_session_timers_v2';
@@ -127,6 +127,89 @@
     delete sessionData[key];
   });
   saveData(SESSION_KEY,sessionData);
+
+  const RETURN_KEY=ReturnTraining.key;
+  let returnCheckOpen=false;
+  let returnData=loadData(RETURN_KEY);
+  returnData.checks ||= {};
+  returnData.moves ||= {};
+  const isReturn=()=>currentProgram==='return_training';
+  const returnKey=(date=selectedDate)=>getSessionRecordKey(currentProgram,currentWorkout,currentDay,date);
+  function returnAssessment(id,ex){
+    const sessions={},checks={};
+    Object.keys(userData[id]?.entries||{}).forEach(date=>{
+      sessions[date]=sessionData[returnKey(date)];checks[date]=returnData.checks[returnKey(date)];
+    });
+    return ReturnTraining.assess({entries:userData[id]?.entries||{},sessions,checks,level:currentLevelName(id),target:prescription(id,ex),today:localDate(),afterDate:returnData.moves[id]?.afterDate||''});
+  }
+  function returnProgression(id,ex){
+    const levels=progressionLevels(id),current=currentLevelName(id),index=Math.max(0,levels.findIndex(p=>p.name===current));
+    const status=returnAssessment(id,ex),phase=ReturnTraining.phases[index];
+    return `<details class="progression-settings return-plan"><summary>${escapeHtml(current)}<small class="level-progress">${status.state} · ${status.count}/3 comfortable exposures</small></summary>
+      <p>${escapeHtml(phase.note)}</p><p>${escapeHtml(status.reason)}</p>
+      <label><input type="checkbox" data-return-milestone="${escapeHtml(id)}" ${returnData.moves[id]?.milestone?'checked':''}>${escapeHtml(phase.milestone)}</label>
+      <p class="note">Next milestone: ${index<3?escapeHtml(levels[index+1].name):'Sustained tolerance of your intended training; this app does not issue medical clearance.'}</p>
+      ${index>0?`<button class="timer-btn" type="button" data-id="${escapeHtml(id)}" data-level-action="back">Return to previous phase</button>`:''}
+      ${index<3?`<button class="timer-btn" type="button" data-id="${escapeHtml(id)}" data-level-action="advance" ${status.ready&&returnData.moves[id]?.milestone?'':'disabled'}>Accept next phase</button>`:''}
+      <p class="note">Phase changes apply to future logs. Reps and sets stay steady so you can change only range or resistance. No automatic weight increases. Record resistance (0 for unloaded), or select Bodyweight under Exercise options.</p>
+    </details>`;
+  }
+  function renderReturnPlan(){
+    const key=returnKey(),check=returnData.checks[key]||{},today=localDate();
+    const response=ReturnTraining.responseStatus(check,selectedDate,today);
+    const select=(field,label,options)=>`<label>${label}<select data-return-field="${field}"><option value="">Not recorded</option>${options.map(([value,text])=>`<option value="${value}" ${check[field]===value?'selected':''}>${text}</option>`).join('')}</select></label>`;
+    const overdue=Object.entries(sessionData).filter(([k,s])=>s.program==='return_training'&&s.status==='completed'&&s.date<today&&ReturnTraining.responseStatus(returnData.checks[k],s.date,today)==='pending');
+    return `<section class="return-plan" aria-label="Return to full training plan">
+      <h3>Return to Full Training</h3><p>Start with two nonconsecutive sessions per week, leaving at least a day between sessions. Repeat the next session when ready; missed days do not advance the queue. These are cautious starting doses, to adjust with your PT.</p>
+      <details><summary>Your four phases and training rules</summary><ol>${ReturnTraining.phases.map(p=>`<li><strong>${escapeHtml(p.name)}</strong><p>${escapeHtml(p.note)}</p></li>`).join('')}</ol>
+      <p>Progress is per exercise, not a recovery percentage. Aim for comfortable movements; never force painful pull-aparts, flies or stretches. Press only if comfortable during and afterward. If an exercise hurts, skip it and discuss an alternative with your PT. Do not add this session on top of another shoulder program.</p>
+      <p>Arrange a PT or sports-medicine assessment for persistent pain. New marked weakness, numbness, inability to raise the arm, or sudden severe pain needs prompt medical assessment.</p>
+      <p>Three exposures and the 0–2/10 comfort threshold are conservative app rules, not validated clearance tests. Missing responses never count as success.</p>
+      <a href="https://www.nhsinform.scot/illnesses-and-conditions/muscle-bone-and-joints/arm-shoulder-and-hand-problems-and-conditions/exercises-for-shoulder-problems" target="_blank" rel="noopener">Shoulder exercise and next-day symptom guidance</a></details>
+      <p><strong>Short on time?</strong> One set of the first two tolerable exercises counts as showing up, but does not qualify for progression.</p><button type="button" class="timer-btn" id="return-short">Use short session</button>
+      <p class="return-status" id="return-response" aria-live="polite">${escapeHtml(response==='comfortable'?'Response recorded · review each exercise milestone':response==='backoff'?'Back off · reduce or skip aggravating movements':response==='hold'?'Hold · repeat or reduce the dose':'Check-in needed · progression is on hold')}</p>
+      <details id="return-checkin" ${returnCheckOpen?'open':''}><summary>Check-in for ${escapeHtml(selectedDate)} · ${escapeHtml(WORKOUT_PROGRAMS[currentProgram].days[currentDay].name)}</summary><p>Record the highest symptoms during or after this session (0–10), including zero when none.</p><div class="return-grid">
+      ${['left','right','back'].map(side=>`<label>${side==='back'?'Back':side==='left'?'Left shoulder':'Right shoulder'}<input type="number" min="0" max="10" step="1" data-return-field="${side}" value="${escapeHtml(check[side]??'')}" placeholder="Not recorded"></label>`).join('')}
+      ${select('comfort','All completed movements comfortable, with controlled form?',[['yes','Yes'],['no','No']])}
+      ${select('sharp','Sharp pain, catching, or new weakness?',[['no','No'],['yes','Yes — stop the aggravating movement']])}
+      </div><p>Next-morning response for ${ReturnTraining.nextDate(selectedDate)}. Record what you actually noticed that morning.</p><div class="return-grid"><label>Next morning<select data-return-field="morning" ${today<=selectedDate?'disabled':''}><option value="">Not recorded</option>${[['same','Same as before the session'],['better','Better'],['worse','Worse / more restricted']].map(([v,t])=>`<option value="${v}" ${check.morning===v?'selected':''}>${t}</option>`).join('')}</select></label></div>
+      ${today<=selectedDate?'<p class="note">This field opens the following day. No same-day progression.</p>':''}</details>
+      ${overdue.length?`<details><summary>Missing check-ins · ${overdue.length}</summary>${overdue.map(([k,s])=>`<button type="button" class="timer-btn" data-return-review="${escapeHtml(k)}">${escapeHtml(s.date)} · ${escapeHtml(WORKOUT_PROGRAMS.return_training.days[s.dayKey]?.name||s.dayKey)}</button>`).join('')}</details>`:''}
+      <p id="return-save-status" class="note" aria-live="polite"></p>
+    </section>`;
+  }
+  function attachReturnListeners(){
+    if(!isReturn())return;
+    workoutDisplay.querySelectorAll('[data-return-field]').forEach(input=>input.addEventListener(input.type==='number'?'input':'change',()=>{
+      if(input.type==='number'&&!input.checkValidity()){input.reportValidity();return;}
+      const key=returnKey(),field=input.dataset.returnField;
+      if(field==='morning'&&localDate()<=selectedDate)return;
+      const previous=JSON.parse(JSON.stringify(returnData));
+      const check=returnData.checks[key] ||= {};
+      check[field]=input.value;
+      if(field==='morning')check.morningDate=input.value?ReturnTraining.nextDate(selectedDate):'';
+      check.updatedAt=new Date().toISOString();
+      try{localStorage.setItem(RETURN_KEY,JSON.stringify(returnData));if(input.type==='number'){document.getElementById('return-save-status').textContent='Check-in saved.';workoutDisplay.querySelectorAll('[data-level-action=advance]').forEach(button=>{const id=button.dataset.id,ex=exerciseDefaults.get(id);button.disabled=!returnAssessment(id,ex).ready||!returnData.moves[id]?.milestone;});}else renderWorkout();}
+      catch(e){returnData=previous;document.getElementById('return-save-status').textContent='Could not save this check-in. Export a backup and check available device storage.';}
+    }));
+    workoutDisplay.querySelectorAll('[data-return-milestone]').forEach(input=>input.addEventListener('change',()=>{
+      const id=input.dataset.returnMilestone;returnData.moves[id] ||= {};returnData.moves[id].milestone=input.checked;
+      saveData(RETURN_KEY,returnData);renderWorkout();
+    }));
+    workoutDisplay.querySelectorAll('[data-return-review]').forEach(button=>button.addEventListener('click',()=>{
+      const s=sessionData[button.dataset.returnReview];if(!s)return;
+      currentDay=s.dayKey;selectedDate=s.date;renderWorkout();setView('workout');
+    }));
+    workoutDisplay.querySelector('#return-short')?.addEventListener('click',()=>{
+      const exercises=WORKOUT_PROGRAMS[currentProgram].days[currentDay].exercises;
+      const key=returnKey();
+      if(sessionData[key]?.status==='completed'||exercises.some((ex,i)=>userData[getExerciseId(currentProgram,currentWorkout,currentDay,'exercises',i)]?.entries?.[selectedDate]?.sets?.some(hasLoggedSet))){alert('Choose short mode before logging results. Your existing sets have been kept.');return;}
+      if(!sessionData[key])toggleTimer(key);
+      sessionData[key].returnMode='short';
+      exercises.forEach((ex,i)=>{const entry=editExerciseEntry(getExerciseId(currentProgram,currentWorkout,currentDay,'exercises',i),ex);entry.sets=entry.sets.slice(0,1);entry.target={sets:1,reps:prescription(getExerciseId(currentProgram,currentWorkout,currentDay,'exercises',i),ex).reps};entry.skipped=i>=2;entry.notes='Short session — consistency only, not a progression exposure.';});
+      saveData(STORAGE_KEY,userData);saveData(SESSION_KEY,sessionData);renderWorkout();setView('workout');
+    });
+  }
 
   // =========================
   // HELPERS
@@ -259,6 +342,7 @@
   }
 
   function progressionStatus(id, ex) {
+    if(isReturn()){const status=returnAssessment(id,ex);return `${status.state} · ${status.count}/3 comfortable exposures`;}
     const current = currentLevelName(id);
     const target = prescription(id,ex);
     const targetValue = Number((target.reps.match(/^\s*(\d+(?:\.\d+)?)/) || [])[1]);
@@ -276,6 +360,7 @@
   }
 
   function renderProgression(id, ex) {
+    if(isReturn())return returnProgression(id,ex);
     const levels = progressionLevels(id);
     const current = currentLevelName(id);
     const index = Math.max(0,levels.findIndex(step => step.name === current));
@@ -778,6 +863,13 @@
       const levels = ensureProgressionLevels(id);
       const card = button.closest('.exercise-card');
       const ex = WORKOUT_PROGRAMS[currentProgram].days[currentDay][card.dataset.section][Number(card.dataset.exerciseIndex)];
+      if(isReturn()){
+        if(!['advance','back'].includes(levelAction))return;
+        if(selectedDate!==localDate()){alert('Open today before changing your future training phase.');return;}
+        if(levelAction==='advance'&&(!returnAssessment(id,ex).ready||!returnData.moves[id]?.milestone))return;
+        returnData.moves[id]={afterDate:localDate(),milestone:false};
+        saveData(RETURN_KEY,returnData);
+      }
       if (levelAction === 'add') {
         let number = levels.length+1;
         while (levels.some(level => level.name.toLowerCase() === `level ${number}`)) number++;
@@ -957,6 +1049,8 @@
   // =========================
 
   function renderWorkout() {
+    const priorCheck=workoutDisplay.querySelector('#return-checkin');
+    if(priorCheck)returnCheckOpen=priorCheck.open;
     const programData = WORKOUT_PROGRAMS[currentProgram];
 
     if (!programData) {
@@ -981,6 +1075,7 @@
     const preferredDay = localStorage.getItem('atgplus_day_'+currentProgram+'_'+currentWorkout);
     if (!dayKeys.includes(currentDay)) currentDay = dayKeys.includes(preferredDay) ? preferredDay : dayKeys[0];
     const dayIndex = dayKeys.indexOf(currentDay);
+    if(isReturn())html += renderReturnPlan();
     html += '<label class="library-search">Find exercise in this session<input type="search" id="library-search" placeholder="Search exercises"></label>';
     const suggested = queuedDay(currentProgram,currentWorkout);
     const afterSuggested = nextDayAfter(currentProgram,suggested);
@@ -1020,7 +1115,7 @@
       `;
 
       html += `<div class="exercise-navigation"><label>Jump to exercise<select id="exercise-jump"><option value="">Select exercise</option>${exerciseList(currentProgram,currentWorkout,dayKey).map(ex=>`<option value="exercise-${escapeHtml(ex.id)}">${escapeHtml(ex.name)}</option>`).join('')}</select></label><label>Rest timer<select id="rest-duration">${[30,60,90,120,180,240].map(seconds=>`<option value="${seconds}" ${seconds===restDuration?'selected':''}>${seconds} sec</option>`).join('')}</select></label></div>`;
-      html += renderPrep(sessionId,prepDayType(currentProgram,dayKey,day),'warm');
+      if(!isReturn())html += renderPrep(sessionId,prepDayType(currentProgram,dayKey,day),'warm');
 
       Object.keys(day).forEach(sectionKey => {
         if (sectionKey === 'name') return;
@@ -1088,12 +1183,13 @@
         });
         html += `</div></div>`;
       });
-      html += renderPrep(sessionId,prepDayType(currentProgram,dayKey,day),'cool');
+      if(!isReturn())html += renderPrep(sessionId,prepDayType(currentProgram,dayKey,day),'cool');
     });
 
     workoutDisplay.innerHTML = html;
     attachInputListeners();
     attachPrepListeners();
+    attachReturnListeners();
     renderHistory();
     const activeKey = getSessionRecordKey(currentProgram,currentWorkout,currentDay,selectedDate);
     if (sessionData[activeKey]?.running && !timerIntervals[activeKey]) tickWhileRunning(activeKey);
@@ -1113,6 +1209,7 @@
       morningData: loadData('morning_mobility_shoulder_v1'),
       mobilityData: loadData('mobility_sessions_v1'),
       prepData: prepLog,
+      returnTrainingData: returnData,
       exportedAt: new Date().toISOString()
     };
 
@@ -1138,6 +1235,8 @@
     localStorage.removeItem(STORAGE_KEY);
     localStorage.removeItem(SESSION_KEY);
     localStorage.removeItem(QUEUE_KEY);
+    localStorage.removeItem(RETURN_KEY);
+    returnData={checks:{},moves:{}};
 
     Object.values(timerIntervals).forEach(clearInterval);
     timerIntervals = {};
@@ -1169,6 +1268,7 @@
         if (parsed.morningData && typeof parsed.morningData === 'object' && !Array.isArray(parsed.morningData)) saveData('morning_mobility_shoulder_v1',parsed.morningData);
         if (parsed.mobilityData && typeof parsed.mobilityData === 'object' && !Array.isArray(parsed.mobilityData)) saveData('mobility_sessions_v1',parsed.mobilityData);
         if (parsed.prepData && typeof parsed.prepData === 'object' && !Array.isArray(parsed.prepData)){prepLog=parsed.prepData;savePrep();}
+        if(parsed.returnTrainingData && typeof parsed.returnTrainingData==='object' && !Array.isArray(parsed.returnTrainingData)){returnData={checks:parsed.returnTrainingData.checks&&typeof parsed.returnTrainingData.checks==='object'&&!Array.isArray(parsed.returnTrainingData.checks)?parsed.returnTrainingData.checks:{},moves:parsed.returnTrainingData.moves&&typeof parsed.returnTrainingData.moves==='object'&&!Array.isArray(parsed.returnTrainingData.moves)?parsed.returnTrainingData.moves:{}};saveData(RETURN_KEY,returnData);}
         renderWorkout();
         alert('Workout data imported. Reload the app to refresh the morning routine.');
       } catch(error) { alert('Could not import this file: '+error.message); }
